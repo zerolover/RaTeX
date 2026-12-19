@@ -7,6 +7,8 @@ use ratex_types::math_style::MathStyle;
 pub struct LayoutOptions {
     pub style: MathStyle,
     pub color: Color,
+    /// Optional override color applied to `\tag` / `\tag*` labels.
+    pub tag_color: Option<Color>,
     /// When set (e.g. in align/aligned), cap relation spacing to this many mu for consistency.
     pub align_relation_spacing: Option<f64>,
     /// When inside \\left...\\right, the stretch height for \\middle delimiters (second pass only).
@@ -20,6 +22,7 @@ impl Default for LayoutOptions {
         Self {
             style: MathStyle::Display,
             color: Color::BLACK,
+            tag_color: None,
             align_relation_spacing: None,
             leftright_delim_height: None,
             inter_glyph_kern_em: 0.0,
@@ -40,6 +43,7 @@ impl LayoutOptions {
         Self {
             style,
             color: self.color,
+            tag_color: self.tag_color,
             align_relation_spacing: self.align_relation_spacing,
             leftright_delim_height: self.leftright_delim_height,
             inter_glyph_kern_em: self.inter_glyph_kern_em,
@@ -50,9 +54,17 @@ impl LayoutOptions {
         Self {
             style: self.style,
             color,
+            tag_color: self.tag_color,
             align_relation_spacing: self.align_relation_spacing,
             leftright_delim_height: self.leftright_delim_height,
             inter_glyph_kern_em: self.inter_glyph_kern_em,
+        }
+    }
+
+    pub fn with_tag_color(&self, tag_color: Option<Color>) -> Self {
+        Self {
+            tag_color,
+            ..self.clone()
         }
     }
 

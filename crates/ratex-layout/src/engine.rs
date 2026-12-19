@@ -563,7 +563,10 @@ fn layout_node(node: &ParseNode, options: &LayoutOptions) -> LayoutBox {
         ParseNode::Verb { body, star, .. } => layout_verb(body, *star, options),
 
         ParseNode::Tag { tag, .. } => {
-            let text_opts = options.with_style(options.style.text());
+            let mut text_opts = options.with_style(options.style.text());
+            if let Some(tag_color) = options.tag_color {
+                text_opts = text_opts.with_color(tag_color);
+            }
             layout_expression(tag, &text_opts, true)
         },
 
@@ -2608,12 +2611,16 @@ fn layout_array(
     let mut row_tag_boxes: Vec<Option<LayoutBox>> = (0..num_rows).map(|_| None).collect();
     let mut tag_col_width = 0.0_f64;
     let text_opts = options.with_style(options.style.text());
+    let tag_opts = match options.tag_color {
+        Some(tag_color) => text_opts.with_color(tag_color),
+        None => text_opts.clone(),
+    };
     if let Some(tag_slice) = tags {
         if tag_slice.len() == num_rows {
             for (r, t) in tag_slice.iter().enumerate() {
                 if let ArrayTag::Explicit(nodes) = t {
                     if !nodes.is_empty() {
-                        let tb = layout_expression(nodes, &text_opts, true);
+                        let tb = layout_expression(nodes, &tag_opts, true);
                         tag_col_width = tag_col_width.max(tb.width);
                         row_tag_boxes[r] = Some(tb);
                     }

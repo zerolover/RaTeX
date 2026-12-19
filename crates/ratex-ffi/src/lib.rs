@@ -90,15 +90,24 @@ fn build_display_list(
     latex_str: &str,
     style: MathStyle,
     color: Color,
+    tag_color: Option<Color>,
 ) -> Result<DisplayList, String> {
     let nodes = parse(latex_str).map_err(|e| format!("parse error: {e}"))?;
-    let options = LayoutOptions::default().with_style(style).with_color(color);
+    let options = LayoutOptions::default()
+        .with_style(style)
+        .with_color(color)
+        .with_tag_color(tag_color);
     let layout_box = layout(&nodes, &options);
     Ok(to_display_list(&layout_box))
 }
 
-fn do_layout(latex_str: &str, style: MathStyle, color: Color) -> Result<String, String> {
-    let display_list = build_display_list(latex_str, style, color)?;
+fn do_layout(
+    latex_str: &str,
+    style: MathStyle,
+    color: Color,
+    tag_color: Option<Color>,
+) -> Result<String, String> {
+    let display_list = build_display_list(latex_str, style, color, tag_color)?;
     let value =
         serde_json::to_value(&display_list).map_err(|e| format!("serialization error: {e}"))?;
     let mut sanitized = sanitize_json_numbers(value);
@@ -109,7 +118,9 @@ fn do_layout(latex_str: &str, style: MathStyle, color: Color) -> Result<String, 
     serde_json::to_string(&sanitized).map_err(|e| format!("JSON stringify error: {e}"))
 }
 
-fn resolve_layout_config(opts: *const RatexOptions) -> Result<(MathStyle, Color), String> {
+fn resolve_layout_config(
+    opts: *const RatexOptions,
+) -> Result<(MathStyle, Color, Option<Color>), String> {
     let style = if opts.is_null() {
         MathStyle::Display
     } else {
@@ -137,7 +148,21 @@ fn resolve_layout_config(opts: *const RatexOptions) -> Result<(MathStyle, Color)
         }
     };
 
-    Ok((style, color))
+    let tag_color = if opts.is_null() {
+        None
+    } else {
+        let opts_ref = unsafe { &*opts };
+        let tag_color_size = std::mem::offset_of!(RatexOptions, tag_color)
+            + std::mem::size_of::<*const RatexColor>();
+
+        if opts_ref.struct_size >= tag_color_size && !opts_ref.tag_color.is_null() {
+            Some(validate_color(unsafe { *opts_ref.tag_color })?)
+        } else {
+            None
+        }
+    };
+
+    Ok((style, color, tag_color))
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +233,10 @@ pub struct RatexOptions {
     /// Explicit LaTeX color commands like `\color{...}` / `\textcolor{...}{...}`
     /// still override this per subtree.
     pub color: *const RatexColor,
+    /// Optional default color for `\tag` / `\tag*` labels, in normalized RGBA.
+    ///
+    /// When NULL, `\tag` inherits `color`.
+    pub tag_color: *const RatexColor,
 }
 
 /// Result returned by [`ratex_parse_and_layout`].
@@ -259,12 +288,12 @@ pub unsafe extern "C" fn ratex_parse_and_layout(
         Err(e) => return err_result(&format!("invalid UTF-8 in latex string: {e}")),
     };
 
-    let (style, color) = match resolve_layout_config(opts) {
+    let (style, color, tag_color) = match resolve_layout_config(opts) {
         Ok(cfg) => cfg,
         Err(msg) => return err_result(&msg),
     };
 
-    match do_layout(latex_str, style, color) {
+    match do_layout(latex_str, style, color, tag_color) {
         Ok(json) => match CString::new(json) {
             Ok(cs) => RatexResult {
                 data: cs.into_raw(),
@@ -419,7 +448,7 @@ pub unsafe extern "C" fn ratex_render_to_pdf(
         Err(e) => return err_result(&format!("invalid UTF-8 in latex string: {e}")),
     };
 
-    let (style, color) = match resolve_layout_config(layout_opts) {
+    let (style, color, tag_color) = match resolve_layout_config(layout_opts) {
         Ok(cfg) => cfg,
         Err(msg) => return err_result(&msg),
     };
@@ -465,7 +494,7 @@ pub unsafe extern "C" fn ratex_render_to_pdf(
     };
 
     // Parse and layout
-    let display_list = match build_display_list(latex_str, style, color) {
+    let display_list = match build_display_list(latex_str, style, color, tag_color) {
         Ok(list) => list,
         Err(msg) => return err_result(&msg),
     };
@@ -573,7 +602,7 @@ pub unsafe extern "C" fn ratex_render_to_svg(
         Err(e) => return err_result(&format!("invalid UTF-8 in latex string: {e}")),
     };
 
-    let (style, color) = match resolve_layout_config(layout_opts) {
+    let (style, color, tag_color) = match resolve_layout_config(layout_opts) {
         Ok(cfg) => cfg,
         Err(msg) => return err_result(&msg),
     };
@@ -608,7 +637,7 @@ pub unsafe extern "C" fn ratex_render_to_svg(
         svg_opts
     };
 
-    let display_list = match build_display_list(latex_str, style, color) {
+    let display_list = match build_display_list(latex_str, style, color, tag_color) {
         Ok(list) => list,
         Err(msg) => return err_result(&msg),
     };
@@ -683,6 +712,7 @@ mod tests {
             struct_size: std::mem::size_of::<RatexOptions>(),
             display_mode,
             color: &black,
+            tag_color: std::ptr::null(),
         };
         let result = unsafe { ratex_parse_and_layout(input.as_ptr(), &opts) };
         if result.error_code != 0 || result.data.is_null() {
@@ -748,6 +778,7 @@ mod tests {
             struct_size: std::mem::size_of::<RatexOptions>(),
             display_mode: 1,
             color: &black,
+            tag_color: std::ptr::null(),
         };
         let result = unsafe { ratex_parse_and_layout(std::ptr::null(), &opts) };
         assert_ne!(result.error_code, 0);
@@ -794,6 +825,7 @@ mod tests {
             struct_size: std::mem::size_of::<RatexOptions>(),
             display_mode: 1,
             color: &blue,
+            tag_color: std::ptr::null(),
         };
         let result = unsafe { ratex_parse_and_layout(input.as_ptr(), &opts) };
         assert_eq!(result.error_code, 0);
@@ -853,6 +885,7 @@ mod tests {
             struct_size: std::mem::size_of::<RatexOptions>(),
             display_mode: 1,
             color: &invalid,
+            tag_color: std::ptr::null(),
         };
 
         let result = unsafe { ratex_parse_and_layout(input.as_ptr(), &opts) };
@@ -872,6 +905,7 @@ mod tests {
             struct_size: std::mem::size_of::<RatexOptions>(),
             display_mode: 1,
             color: std::ptr::null(),
+            tag_color: std::ptr::null(),
         };
 
         let result = unsafe { ratex_parse_and_layout(input.as_ptr(), &opts) };
@@ -885,5 +919,52 @@ mod tests {
         unsafe { ratex_free_display_list(result.data) };
 
         assert_default_glyph_path_color_is_black(&json);
+    }
+
+    #[test]
+    fn tag_color_overrides_only_tag_subtree() {
+        let sentinel = RatexColor {
+            r: 1.0 / 255.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        let opts = RatexOptions {
+            struct_size: std::mem::size_of::<RatexOptions>(),
+            display_mode: 1,
+            color: std::ptr::null(),
+            tag_color: &sentinel,
+        };
+
+        for formula in [r"E=mc^2 \tag{1}", r"\begin{align} a&=b \tag{1} \\ c&=d \tag{2} \end{align}"] {
+            let input = CString::new(formula).unwrap();
+            let result = unsafe { ratex_parse_and_layout(input.as_ptr(), &opts) };
+            assert_eq!(result.error_code, 0);
+            let json = unsafe { CStr::from_ptr(result.data) }
+                .to_str()
+                .unwrap()
+                .to_owned();
+            unsafe { ratex_free_display_list(result.data) };
+
+            let v: Value = serde_json::from_str(&json).unwrap();
+            let items = v["items"].as_array().unwrap();
+            let mut has_black = false;
+            let mut has_sentinel = false;
+            for item in items {
+                let Some(color) = item.get("color") else {
+                    continue;
+                };
+                let r = color["r"].as_f64().unwrap_or(0.0);
+                let g = color["g"].as_f64().unwrap_or(0.0);
+                let b = color["b"].as_f64().unwrap_or(0.0);
+                if r == 0.0 && g == 0.0 && b == 0.0 {
+                    has_black = true;
+                } else if (r - (1.0 / 255.0)).abs() < 1e-6 && g == 0.0 && b == 0.0 {
+                    has_sentinel = true;
+                }
+            }
+            assert!(has_black, "formula body should remain black in {formula}");
+            assert!(has_sentinel, "tag should use sentinel color in {formula}");
+        }
     }
 }

@@ -38,9 +38,10 @@ typedef struct {
 
 /** Shared layout options for formula rendering */
 typedef struct {
-    size_t struct_size;   /**< sizeof(RatexOptions), for forward compatibility */
-    int display_mode;     /**< 0 = inline, 1 = display (see RATEX_DISPLAY_MODE_*) */
+    size_t struct_size;       /**< sizeof(RatexOptions), for forward compatibility */
+    int display_mode;         /**< 0 = inline, 1 = display (see RATEX_DISPLAY_MODE_*) */
     const RatexColor* color;  /**< Default formula color, NULL = black */
+    const RatexColor* tag_color; /**< Optional default color for \tag / \tag*, NULL = inherit color */
 } RatexOptions;
 
 /** Result from DisplayList JSON export */
